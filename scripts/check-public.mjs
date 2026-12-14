@@ -25,11 +25,26 @@ const TEXT = /\.(m?[jt]sx?|c?js|json|ya?ml|md|txt|html|sh)$/
 // Database backups: SHA-256 of each plaintext part for the manifest's integrity check (not
 // encryption: every byte is encrypted by the SDK's encryptUte1), and the SDK's own randomBytes for
 // upload tokens and secrets. The same code as untrace-cli src/backup.ts and src/device-files.ts.
-const HASH_ALLOWED = new Set(["src/http.ts", "src/cli.ts", "src/agent/keys.ts", "src/backup/db.ts", "src/backup/device-files.ts", "ci/use-vendored-sdk.mjs", "scripts/check-public.mjs"])
+// The hosted sign-in (worker/src/oauth) makes random client ids, tokens and the browser binding.
+const HASH_ALLOWED = new Set([
+  "src/http.ts",
+  "src/cli.ts",
+  "src/agent/keys.ts",
+  "src/backup/db.ts",
+  "src/backup/device-files.ts",
+  "worker/src/oauth/agent-key.ts",
+  "worker/src/oauth/b64.ts",
+  "worker/src/oauth/clients.ts",
+  "ci/use-vendored-sdk.mjs",
+  "scripts/check-public.mjs",
+])
 // The one exception to "no cryptography here": `agent init` creates a developer key on the agent's
 // own machine and signs its pairing code. The SDK exports the box key and the OAuth value but
 // not the Ed25519 sign key, so that half is derived in this file only (see docs/AGENT-PAIRING.md).
-const CRYPTO_ALLOWED = new Set(["src/agent/keys.ts"])
+// The hosted sign-in makes its agent key the same way, with WebCrypto (worker/src/oauth/agent-key.ts:
+// the sign seed, Ed25519 signing and a throwaway X25519 box key). All encryption of user data
+// there is still the SDK's (UTE1, sealed boxes).
+const CRYPTO_ALLOWED = new Set(["src/agent/keys.ts", "worker/src/oauth/agent-key.ts"])
 
 const j = (...parts) => parts.join("")
 const re = (src, flags = "") => new RegExp(src, flags)
@@ -69,7 +84,7 @@ for (const f of files) {
   if (sm) hit(f, `secret pattern (${sm[0]})`)
   const pm = text.match(PRIVATE_INFRA)
   // Loopback addresses are fine in code and tests (the HTTP server binds to loopback); docs say "localhost".
-  if (pm && !(/^(127\.0\.0\.1|0\.0\.0\.0)$/.test(pm[0]) && (isTest || f.startsWith("src/")))) hit(f, `private infra reference (${pm[0]})`)
+  if (pm && !(/^(127\.0\.0\.1|0\.0\.0\.0)$/.test(pm[0]) && (isTest || f.startsWith("src/") || f.startsWith("worker/src/oauth/")))) hit(f, `private infra reference (${pm[0]})`)
   for (const r of BANNED_NAMES) {
     const m = text.match(r)
     if (m) hit(f, `core internals name "${m[0]}"`)

@@ -21,6 +21,57 @@ not served here: a shared server would have to hold each person's developer key,
 person's files must stay with a key that person holds. Run the npm package
 (`npx -y @untracenetwork/mcp`) with your own key for those.
 
+## Hosted sign-in (off by default)
+
+With the sign-in on, Claude, ChatGPT, Cursor and VS Code can connect this server to a person's Drive.
+The person approves on Untrace Drive. The connection can save documents to Drive. It cannot read
+anything. The full design, including what Drive does, is in the contract
+(`CONTRACT.md` in the connect-agent share). This is a summary.
+
+- **How an app signs in.** The app follows the MCP authorization spec: `/mcp` answers 401 with
+  `resource_metadata`, and the app reads `/.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-authorization-server`.
+  - Then it registers (`POST /register`, public clients only) or uses a client metadata document
+    URL as its `client_id`.
+  - Then it opens `/authorize` with PKCE S256.
+- **How the owner approves.** The Worker makes a new agent key for this connection and sends the
+  owner to `drive.untrace.network/connect` with kind `mcp`.
+  - The page shows the app's name, which comes from the redirect address, not from the app's own
+    claim.
+  - After **Allow**, Drive opens `/oauth/callback`. The Worker checks that the same browser
+    started the sign-in (a `__Host-` cookie), confirms the link with Drive and gets a Drive token
+    once.
+  - A token with any scope but `upload` is refused. The app then gets its code, with `iss` on
+    every redirect.
+- **What the connection can do.** It can only save documents. `untrace_save_document` takes HTML
+  or a template and makes a PDF on the Worker.
+  - The Worker encrypts the PDF with a new file key (the SDK's UTE1) and seals the index entry to
+    the owner's sharing key. It uploads to `/api/v1/device-files/upload` into the vault
+    "Agent documents", then forgets the file key.
+  - The key's box key is a throwaway whose private half is never exported. The connection cannot
+    read, list or change anything in Drive, and Drive enforces that.
+- **What is stored.** The Worker keeps these in KV:
+  - registered clients
+  - the 15-minute pending sign-in
+  - 60-second codes
+  - refresh tokens, by hash
+  - one record per connection, holding the key's sign-in value sealed with `TOKEN_KEY`
+
+  It stores no document, no file key and no key that can decrypt anything.
+- **Where the encryption happens.** For documents saved this way, encryption runs on Untrace's
+  Worker, not on the person's device. The signed-in introduction says so.
+
+To turn it on, the deployer:
+
+1. creates a KV namespace and binds it as `OAUTH_KV`;
+2. sets the secret `TOKEN_KEY` (32 random bytes, base64url: `openssl rand 32 | basenc --base64url | tr -d =`);
+3. sets the var `HOSTED_OAUTH = "1"`. Optionally, it also sets `PUBLIC_ORIGIN` (staging) and `DRIVE_ORIGIN`.
+
+Without all three, the OAuth routes answer 404 and `/mcp` is the keyless server above. The
+`wrangler.toml` in this repo keeps the sign-in off. Drive must also serve kind `mcp` first; see the
+contract. Turning the sign-in on makes the Worker bundle larger, because the PDF fonts are
+included: about 1.7 MB gzipped, against 0.25 MB without them.
+
 ## Limits
 
 - **HTML.** More than 2 MB of HTML is refused. Above about 200 KB the answer carries a
@@ -42,6 +93,7 @@ person's files must stay with a key that person holds. Run the npm package
 | `POST /mcp` | MCP Streamable HTTP: `initialize`, `notifications/initialized` (202), `tools/list`, `tools/call`, `ping`. |
 | `GET /mcp` | 405, `Allow: POST, OPTIONS`. |
 | `OPTIONS` (any path) | 204 with the CORS headers. |
+| `/.well-known/oauth-*`, `/authorize`, `/oauth/callback`, `POST /token`, `POST /register`, `POST /revoke` | The hosted sign-in, only when it is on (above). Off: 404. |
 | `GET /health`, `HEAD /health` | 200 `{ "ok": true, "name": "untrace-mcp", "version": "...", "tools": [...] }`, `cache-control: no-store`. |
 | anything else | 404 `{ "error": "not_found" }`. |
 

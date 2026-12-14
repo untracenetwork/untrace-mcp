@@ -18,16 +18,20 @@ import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js"
 
 import { DEFAULT_DRIVE_ORIGIN, GenerateLinkError, MAX_GENERATE_HTML_BYTES, type GenerateFormat } from "../../src/generate-link"
 import { FRAMEWORKS } from "../../src/guide"
-import { INTRO_HOSTED, introInstruction } from "../../src/intro"
+import { INTRO_HOSTED, INTRO_HOSTED_SIGNED_IN, SETTINGS_PATH, introInstruction } from "../../src/intro"
 import { SETUP_GUIDE_TOOL, aboutResult, aboutTool, generateLinkResult, generateLinkTool, readDocumentInput, setupGuideResult } from "../../src/keyless"
 import { ToolRefusal } from "../../src/refusal"
 import type { TemplateId } from "../../src/templates"
 import { VERSION } from "../../src/version"
+import { DEFAULT_DEPS, authenticate, handleOAuth, oauthConfig, type Deps, type OAuthEnv, type Session } from "./oauth/auth"
+import { hostedSave, hostedSaveTool, type HostedSaveArgs } from "./oauth/save"
 
 export const MCP_PATH = "/mcp"
 export const HEALTH_PATH = "/health"
 /** The tools this Worker serves, in tools/list order. */
 export const HOSTED_TOOL_NAMES = ["untrace_generate_link", "untrace_setup_guide", "untrace_about"] as const
+/** With the hosted sign-in on, a signed-in connection also gets the write-only save. */
+export const SIGNED_IN_TOOL_NAMES = [...HOSTED_TOOL_NAMES, "untrace_save_document"] as const
 /** Largest request body read, in bytes (2.5 MiB): room for 2 MiB of HTML plus JSON escaping. */
 export const MAX_BODY_BYTES = 2.5 * 1024 * 1024
 /** Requests per minute per IP address. Must match [[ratelimits]] in wrangler.toml (a test checks). */
@@ -40,7 +44,7 @@ export { MAX_GENERATE_HTML_BYTES }
 export interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>
 }
-export interface Env {
+export interface Env extends OAuthEnv {
   /** Missing (tests, local runs): no limit. */
   RATE_LIMITER?: RateLimiter
 }
@@ -51,6 +55,15 @@ const INSTRUCTIONS = [
   "To hand the user a document to edit in Drive (a plan, a report, a letter), write it as HTML and call untrace_generate_link, or pass template (mutual-nda, invoice, proposal-quote, letter, meeting-minutes) and its fields; give them the link and do not post it anywhere public.",
   "Developers adding Untrace to their own app: call untrace_setup_guide once the stack is known.",
   "Files in a person's Drive, secrets, team vaults and database backups are not reachable from here: for those, tell the user to connect the coding-agent package (npx -y @untracenetwork/mcp) from Untrace > Settings > Agents & SDK, so the key stays on their machine.",
+].join(" ")
+
+const SIGNED_IN_INSTRUCTIONS = [
+  introInstruction(INTRO_HOSTED_SIGNED_IN),
+  "Untrace tools for a connection the owner approved in Untrace Drive. This connection is write-only: it can save documents, and it cannot read, list or change anything in Drive.",
+  "To save a document (a plan, a report, a letter, an invoice), write it as HTML, or pass template and its fields, and call untrace_save_document; it lands as a PDF in the owner's \"Agent documents\" vault. Tell the user the file name and where to find it.",
+  "To hand the user an editable draft instead, call untrace_generate_link and give them the link.",
+  "Developers adding Untrace to their own app: call untrace_setup_guide once the stack is known.",
+  `Files in Drive, secrets, team vaults and database backups are not reachable from here: for those, tell the user to connect the coding-agent package (npx -y @untracenetwork/mcp) from ${SETTINGS_PATH}, so the key stays on their machine.`,
 ].join(" ")
 
 const CORS: Record<string, string> = {
@@ -81,9 +94,15 @@ const NO_ELICITATION = {
   getValidator: () => () => ({ valid: false as const, data: undefined, errorMessage: "This server does not ask for input." }),
 }
 
-/** A fresh MCP server with the hosted tools. Stateless: one per request. */
-export function createHostedServer(): McpServer {
-  const server = new McpServer({ name: "untrace-mcp", title: "Untrace", version: VERSION }, { instructions: INSTRUCTIONS, jsonSchemaValidator: NO_ELICITATION })
+/**
+ * A fresh MCP server with the hosted tools. Stateless: one per request. With a signed-in session
+ * (hosted sign-in on) it adds the write-only untrace_save_document.
+ */
+export function createHostedServer(signedIn?: { session: Session; deps: Deps; drive: string }): McpServer {
+  const server = new McpServer(
+    { name: "untrace-mcp", title: "Untrace", version: VERSION },
+    { instructions: signedIn ? SIGNED_IN_INSTRUCTIONS : INSTRUCTIONS, jsonSchemaValidator: NO_ELICITATION }
+  )
   server.registerTool(
     "untrace_generate_link",
     generateLinkTool("hosted"),
@@ -100,6 +119,15 @@ export function createHostedServer(): McpServer {
     setupGuideResult({ framework, includeReference })
   )
   server.registerTool("untrace_about", aboutTool("hosted"), async () => aboutResult("hosted"))
+  if (signedIn) {
+    server.registerTool("untrace_save_document", hostedSaveTool, async (args: HostedSaveArgs) => {
+      try {
+        return await hostedSave(signedIn.session, args, { fetch: signedIn.deps.fetch, drive: signedIn.drive, now: signedIn.deps.now })
+      } catch (err) {
+        return toolFailure(err)
+      }
+    })
+  }
   return server
 }
 
@@ -121,7 +149,7 @@ function withHeaders(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
-async function handleMcpPost(request: Request, env: Env): Promise<Response> {
+async function handleMcpPost(request: Request, env: Env, deps: Deps): Promise<Response> {
   // Both checks come before the body is read.
   if (await rateLimited(request, env)) {
     return rpcError(-32000, `Too many requests: at most ${RATE_LIMIT_PER_MINUTE} a minute from one address. Retry in a minute.`, 429, { "Retry-After": "60" })
@@ -130,7 +158,16 @@ async function handleMcpPost(request: Request, env: Env): Promise<Response> {
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
     return rpcError(-32000, "Request too large: at most 2.5 MB. Drive opens at most 2 MB of HTML; shorten the document.", 413)
   }
-  const server = createHostedServer()
+  // Hosted sign-in on: every /mcp call needs a token (the MCP authorization spec's 401 starts the
+  // app's sign-in). Off: the keyless server, unchanged.
+  const cfg = oauthConfig(env)
+  let signedIn: { session: Session; deps: Deps; drive: string } | undefined
+  if (cfg) {
+    const s = await authenticate(cfg, request, deps)
+    if (s instanceof Response) return s
+    signedIn = { session: s, deps, drive: cfg.drive }
+  }
+  const server = createHostedServer(signedIn)
   // Stateless (no session id), JSON answers. The transport also stops reading a body without a
   // Content-Length at MAX_BODY_BYTES (413).
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: MAX_BODY_BYTES })
@@ -148,11 +185,13 @@ function health(request: Request): Response {
   return new Response(request.method === "HEAD" ? null : body, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } })
 }
 
-export async function handle(request: Request, env: Env): Promise<Response> {
+export async function handle(request: Request, env: Env, deps: Deps = DEFAULT_DEPS): Promise<Response> {
   const { pathname } = new URL(request.url)
+  const oauth = await handleOAuth(request, env, deps)
+  if (oauth) return oauth
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
   if (pathname === MCP_PATH || pathname === `${MCP_PATH}/`) {
-    if (request.method === "POST") return handleMcpPost(request, env)
+    if (request.method === "POST") return handleMcpPost(request, env, deps)
     // No event stream and no session: the spec lets a server decline GET with 405.
     return rpcError(-32000, "Method not allowed. This server is stateless: use POST.", 405, { Allow: "POST, OPTIONS" })
   }
