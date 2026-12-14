@@ -10,6 +10,17 @@ developer key can reach, and helps the agent add the Untrace Drive SDK to a deve
 - For agents: https://untrace.network/llms.txt (and [llms.txt](llms.txt) and [SKILL.md](SKILL.md) in this package)
 - Full Untrace apps (web, desktop, mobile): https://drive.untrace.network. They are closed source; this server is an open client of the hosted API.
 
+## What it can do
+
+Ask your agent: `Read docs untrace.network/docs/mcp and list what it can do`. It answers with
+this line, then the tools that fit (`untrace_about` returns the full list):
+
+> Untrace splits your data before it leaves your device. I can use the Untrace MCP to create documents and artifacts and upload them for you. That is on by default. You can turn on more access in Untrace > Settings > Agents & SDK, so I can read or write secrets such as API keys, join a team vault, or back up a database.
+
+On the hosted connector (no key, below) the line is:
+
+> Untrace splits your data before it leaves your device. Through this connector I can create documents and artifacts for you: I give you a link that opens them in Untrace Drive, and you upload them from there. For secrets such as API keys, team vaults or database backups, connect me with the coding-agent package from Untrace > Settings > Agents & SDK.
+
 ## Route the user first
 
 Ask:
@@ -296,6 +307,7 @@ npx @modelcontextprotocol/inspector   # connect to http://localhost:8787/mcp wit
 | `untrace_secret_list` | This key's own secrets, by name, with version and date; `includeShared: true` adds the shared ones, marked `shared`. Never the values | any role |
 | `untrace_secret_share` | Give another developer key of the same owner a secret, as `viewer`, `editor` or `admin` | scope `manage-sharing`, admin on the secret |
 | `untrace_secret_unshare` | Take a secret away from a key. Requires `confirm: true` | scope `manage-sharing`, admin on the secret |
+| `untrace_about` | What Untrace and this server can do: the introduction line, the tools by task and where access is turned on (Untrace > Settings > Agents & SDK). No key needed | nothing |
 
 Local paths are relative to `UNTRACE_MCP_ROOT`. Paths that leave it (`..`, absolute paths
 elsewhere, symlinks that point outside) are refused, and downloads never write through a symlink.
@@ -450,8 +462,8 @@ Full SDK docs for agents: https://untrace.network/llms.txt
 
 ## Hosted connector (no key)
 
-`https://mcp.untrace.network/mcp` serves the two tools that need no key, `untrace_generate_link`
-and `untrace_setup_guide`, to anyone, with no sign-in. Add it to Claude as a custom connector
+`https://mcp.untrace.network/mcp` serves the tools that need no key, `untrace_generate_link`,
+`untrace_setup_guide` and `untrace_about`, to anyone, with no sign-in. Add it to Claude as a custom connector
 (Settings > Connectors > Add custom connector) and leave Advanced settings empty. It has no `path`
 input and stores nothing. The tools that reach your Drive are not hosted: a shared server would
 have to hold your developer key, so run this package with your own key for those. Deploy steps,

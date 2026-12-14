@@ -39,7 +39,8 @@ import { z } from "zod"
 
 import { ToolRefusal, toolError } from "./errors"
 import { MAX_GENERATE_HTML_BYTES, decodeUtf8File, driveOrigin, type GenerateFormat } from "./generate"
-import { SETUP_GUIDE_TOOL, generateLinkResult, generateLinkTool, readDocumentInput, setupGuideResult, type FilledFields } from "./keyless"
+import { SETUP_GUIDE_TOOL, aboutResult, aboutTool, generateLinkResult, generateLinkTool, readDocumentInput, setupGuideResult, type FilledFields } from "./keyless"
+import { INTRO_LOCAL, introInstruction } from "./intro"
 import { MAX_FIELDS, MAX_FIELD_VALUE_CHARS, TEMPLATE_IDS, type TemplateId } from "./templates"
 import { MAX_SAVE_HTML_BYTES, PAPER_IDS, SAVE_DESCRIPTION, SAVE_NEXT, buildDocumentPdf, driveFileUrl, type PaperId } from "./save-document"
 import { FRAMEWORKS } from "./guide"
@@ -137,6 +138,7 @@ export const TOOL_NAMES = [
   "untrace_secret_list",
   "untrace_secret_share",
   "untrace_secret_unshare",
+  "untrace_about",
 ] as const
 
 const uuid = z.string().uuid()
@@ -211,6 +213,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     { name: "untrace-mcp", version: VERSION },
     {
       instructions: [
+        introInstruction(INTRO_LOCAL),
         "Untrace Drive tools. This server acts as ONE developer key (client id utc_...). It reaches only folders and files where that key holds a key entry. A not_found answer means the item does not exist OR this key cannot reach it, never which.",
         "Files are encrypted on the machine running this server before upload, and decrypted there after download. Drive stores ciphertext only, in 6 regions, and any 3 recover a file. Untrace cannot read the files.",
         "Every file lives in a folder. A key uploads only into a folder it was added to (role editor or admin, scope upload): pick one with untrace_list or make one with untrace_create_folder.",
@@ -634,6 +637,8 @@ server.registerTool(
       return { clientId: c.clientId, baseUrl: c.baseUrl, scopes: token.scopes, publicKey }
     })
   )
+
+  server.registerTool("untrace_about", aboutTool("local"), async () => aboutResult("local"))
 
   server.registerTool(
     "untrace_setup_guide",

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The agent introduces itself: when the user asks what Untrace or this MCP can do ("Read docs
+  untrace.network/docs/mcp and list what it can do"), the server instructions tell it to start
+  with one line (documents and artifacts on by default; secrets, team vaults and database backups
+  turned on in Untrace > Settings > Agents & SDK). The hosted connector has its own line that
+  claims only what it does. New tool `untrace_about` (package and hosted connector, no key)
+  returns the line, the tools by task and that settings path. The same line is in README.md,
+  llms.txt and SKILL.md.
 - Hosted connector: `worker/` is a Cloudflare Worker that serves `untrace_generate_link` (no
   `path` input) and `untrace_setup_guide` over stateless MCP Streamable HTTP at
   `https://mcp.untrace.network/mcp`, with `GET /health`. No sign-in, no key, no storage, no logs;

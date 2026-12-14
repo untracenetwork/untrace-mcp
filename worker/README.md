@@ -10,9 +10,10 @@ sign-in.
 | --- | --- |
 | `untrace_generate_link` | Turns an HTML document, or one of Drive's templates with its fields, into a link that opens it in Untrace Drive's editor. |
 | `untrace_setup_guide` | Returns the steps and code for adding the Drive SDK to a Next.js, Node.js, React or Vue app. |
+| `untrace_about` | Says what this connector can do, and that files, secrets, team vaults and database backups need the coding-agent package from Untrace > Settings > Agents & SDK. |
 
-Both are the npm package's own tools (`src/keyless.ts`), so the same input gets the same answer.
-The one difference: `untrace_generate_link` here has no `path` input, because the Worker has no
+All three are the npm package's own tools (`src/keyless.ts`), so the same input gets the same answer.
+Two differences: `untrace_about` describes this connector, not the package, and `untrace_generate_link` here has no `path` input, because the Worker has no
 files to read. Write the document into `html` instead.
 
 The tools that reach a Drive (files, folders, keys, shares, secrets, `untrace_save_document`) are

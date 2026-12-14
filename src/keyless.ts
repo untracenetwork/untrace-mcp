@@ -10,11 +10,31 @@ import { z } from "zod"
 
 import { GENERATE_NEXT, MAX_GENERATE_HTML_BYTES, buildGenerateLink, generateDescription, type GenerateFormat } from "./generate"
 import { FRAMEWORKS, setupGuide, type Framework } from "./guide"
+import { aboutText } from "./intro"
 import { ToolRefusal } from "./refusal"
 import { MAX_FIELDS, MAX_FIELD_VALUE_CHARS, TEMPLATE_IDS, fillTemplate, templateById, type TemplateId } from "./templates"
 
 export type Where = "local" | "hosted"
 type Text = { type: "text"; text: string }
+
+// ---- untrace_about ----
+
+/** What this connection can do, with the introduction line first. No key, no request. */
+export function aboutTool(where: Where) {
+  return {
+    title: "What Untrace can do",
+    description:
+      where === "local"
+        ? "Say what Untrace and this MCP server can do: the introduction line, then the tools by task (documents, files, secrets, database backups, SDK setup) and where the user turns access on or off. Call it when the user asks what you can do with Untrace. Needs no key."
+        : "Say what Untrace and this hosted connector can do: the introduction line, then the tools it serves and what needs the coding-agent package instead. Call it when the user asks what you can do with Untrace. Needs no key.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }
+}
+
+export async function aboutResult(where: Where): Promise<{ content: Text[] }> {
+  return { content: [{ type: "text" as const, text: aboutText(where) }] }
+}
 
 // ---- untrace_setup_guide ----
 

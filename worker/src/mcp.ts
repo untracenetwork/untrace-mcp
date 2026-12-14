@@ -18,7 +18,8 @@ import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js"
 
 import { DEFAULT_DRIVE_ORIGIN, GenerateLinkError, MAX_GENERATE_HTML_BYTES, type GenerateFormat } from "../../src/generate-link"
 import { FRAMEWORKS } from "../../src/guide"
-import { SETUP_GUIDE_TOOL, generateLinkResult, generateLinkTool, readDocumentInput, setupGuideResult } from "../../src/keyless"
+import { INTRO_HOSTED, introInstruction } from "../../src/intro"
+import { SETUP_GUIDE_TOOL, aboutResult, aboutTool, generateLinkResult, generateLinkTool, readDocumentInput, setupGuideResult } from "../../src/keyless"
 import { ToolRefusal } from "../../src/refusal"
 import type { TemplateId } from "../../src/templates"
 import { VERSION } from "../../src/version"
@@ -26,7 +27,7 @@ import { VERSION } from "../../src/version"
 export const MCP_PATH = "/mcp"
 export const HEALTH_PATH = "/health"
 /** The tools this Worker serves, in tools/list order. */
-export const HOSTED_TOOL_NAMES = ["untrace_generate_link", "untrace_setup_guide"] as const
+export const HOSTED_TOOL_NAMES = ["untrace_generate_link", "untrace_setup_guide", "untrace_about"] as const
 /** Largest request body read, in bytes (2.5 MiB): room for 2 MiB of HTML plus JSON escaping. */
 export const MAX_BODY_BYTES = 2.5 * 1024 * 1024
 /** Requests per minute per IP address. Must match [[ratelimits]] in wrangler.toml (a test checks). */
@@ -45,10 +46,11 @@ export interface Env {
 }
 
 const INSTRUCTIONS = [
+  introInstruction(INTRO_HOSTED),
   "Untrace tools that need no sign-in and no key.",
   "To hand the user a document to edit in Drive (a plan, a report, a letter), write it as HTML and call untrace_generate_link, or pass template (mutual-nda, invoice, proposal-quote, letter, meeting-minutes) and its fields; give them the link and do not post it anywhere public.",
   "Developers adding Untrace to their own app: call untrace_setup_guide once the stack is known.",
-  "Files in a person's Drive are not reachable from here: that needs the npm package @untracenetwork/mcp with the person's own developer key.",
+  "Files in a person's Drive, secrets, team vaults and database backups are not reachable from here: for those, tell the user to connect the coding-agent package (npx -y @untracenetwork/mcp) from Untrace > Settings > Agents & SDK, so the key stays on their machine.",
 ].join(" ")
 
 const CORS: Record<string, string> = {
@@ -97,6 +99,7 @@ export function createHostedServer(): McpServer {
   server.registerTool("untrace_setup_guide", SETUP_GUIDE_TOOL, async ({ framework, includeReference }: { framework: (typeof FRAMEWORKS)[number]; includeReference?: boolean }) =>
     setupGuideResult({ framework, includeReference })
   )
+  server.registerTool("untrace_about", aboutTool("hosted"), async () => aboutResult("hosted"))
   return server
 }
 

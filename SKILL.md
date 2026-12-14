@@ -14,6 +14,12 @@ Untrace Drive protects sensitive files. Files are encrypted on the user's or dev
 
 Do not overclaim. Say "protect sensitive files". Do not say leaks are impossible.
 
+## When asked what Untrace can do
+
+Start with this line, then list the tools that fit (`untrace_about` returns them):
+
+> Untrace splits your data before it leaves your device. I can use the Untrace MCP to create documents and artifacts and upload them for you. That is on by default. You can turn on more access in Untrace > Settings > Agents & SDK, so I can read or write secrets such as API keys, join a team vault, or back up a database.
+
 ## First question to ask the user
 
 > Are you protecting files on your own desktop, or are you a developer adding secure file storage to a website or app?
