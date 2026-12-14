@@ -21,6 +21,7 @@ import {
   UntraceUnavailableError,
 } from "@untracenetwork/sdk"
 
+import { BackupError } from "./backup/db"
 import { GenerateLinkError } from "./generate-link"
 import { PathRefusedError } from "./paths"
 import { configuredSecrets, redact } from "./redact"
@@ -44,6 +45,7 @@ export function describeError(err: unknown): ToolErrorInfo {
   if (err instanceof ToolRefusal) return { code: "refused", message: raw, retryable: false }
   if (err instanceof GenerateLinkError) return { code: "refused", message: raw, retryable: false }
   if (err instanceof PathRefusedError) return { code: "path_refused", message: raw, retryable: false }
+  if (err instanceof BackupError) return { code: err.code, message: raw, retryable: false }
 
   if (err instanceof UntracePlannedError) {
     return {
@@ -71,6 +73,9 @@ export function describeError(err: unknown): ToolErrorInfo {
   if (err instanceof UntraceConflictError) {
     if (err.code === "owner_immutable") {
       return { code: "owner_immutable", message: "Refused: the owner of a file or folder can never be removed, demoted or changed.", retryable: false }
+    }
+    if (err.code === "vault_limit") {
+      return { code: "vault_limit", message: "The owner's plan has no free Files vault slot. Use the name of a vault that already exists, or ask the owner to delete a vault or upgrade. Nothing was kept.", retryable: false }
     }
     if (err.code === "unsupported_format") {
       return { code: "unsupported_format", message: "This file was made in the Drive app with a format the API cannot open. Open it in Untrace Drive instead.", retryable: false }

@@ -66,6 +66,7 @@ Rules:
 - To hand the user a document to edit, write it as self-contained HTML and call `untrace_generate_link`. Give them the link; it holds the whole document, so never post it publicly. Nothing is uploaded until they press Split & Upload in Drive. If the answer has a `warning` (over about 200 KB of HTML), tell them to open the link in a browser rather than paste it into a chat.
 - To save a finished document to the user's Drive, write it as HTML and call `untrace_save_document`. Do not build a PDF yourself: the server makes it. At most 256 KB of HTML and 10 pages; split a longer document into parts and save each part with its own name. Give the user the file name and the `url` from the answer.
 - When the user gives you an API key or token, keep it with `untrace_secret_set` and read it with `untrace_secret_get` only when a task needs it. Never print a secret value in chat unless the user explicitly asks. `untrace_secret_share` gives it to another key of the same owner.
+- Working on an app with a Postgres or MongoDB database: offer `untrace_backup_database`. Pass the name of the environment variable that holds the URL (`urlEnv`, e.g. `DATABASE_URL`), never the URL. If it is not set, ask the user to add it to this server's env, not to paste it. `untrace_restore_database` overwrites the target: pass `confirm: true` only after the user agrees.
 
 ## Keep context small
 

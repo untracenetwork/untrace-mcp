@@ -68,6 +68,9 @@ Compact skill: SKILL.md in this package.
 - untrace_secret_get {name, shared?, id?}: the newest value of a secret in this key's own vault; shared: true or id for one shared with it (answer says shared: true). Use it in the task; never print it in chat unless the user explicitly asks. Needs scope download.
 - untrace_secret_list {includeShared?}: own secret names, ids, roles, versions, dates; includeShared adds shared ones marked shared: true (one extra call per top-level folder). Never values.
 - untrace_secret_share {name, clientId, publicKey, role, shared?, id?}: give another developer key of the same owner a secret (Untrace refuses a key of another account). Needs manage-sharing and admin on the secret.
+- untrace_backup_database {engine: postgres|mongodb, urlEnv?, vault, keep?}: back up a database into a Files vault. urlEnv is the NAME of the environment variable holding the URL (default DATABASE_URL / MONGODB_URI), never the URL. Encrypted on this machine part by part; keep (default 14) deletes older ones for good. Local stdio only. Needs pg_dump or mongodump and scope upload.
+- untrace_list_backups {vault, engine?}: this key's backups in a vault, newest first, complete or not.
+- untrace_restore_database {engine, targetUrlEnv, vault, backup?, confirm}: restore latest or a named backup into the database in the variable targetUrlEnv, overwriting it. Every part is checked first. confirm must be true after the user agrees. Local stdio only. Needs pg_restore or mongorestore and scope download.
 - untrace_about {}: what Untrace and this server can do, the introduction line first. Needs no key.
 - untrace_secret_unshare {name, clientId, confirm, shared?, id?}: take it away. Requires confirm: true after the user agrees. The value may already have been read: rotate it at its provider.
 

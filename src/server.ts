@@ -41,6 +41,8 @@ import { ToolRefusal, toolError } from "./errors"
 import { MAX_GENERATE_HTML_BYTES, decodeUtf8File, driveOrigin, type GenerateFormat } from "./generate"
 import { SETUP_GUIDE_TOOL, aboutResult, aboutTool, generateLinkResult, generateLinkTool, readDocumentInput, setupGuideResult, type FilledFields } from "./keyless"
 import { INTRO_LOCAL, introInstruction } from "./intro"
+import { DEFAULT_KEEP, ENGINES, MAX_KEEP, backupDatabase, listDatabaseBackups, realBackupIo, restoreDatabase, type BackupIo, type Engine } from "./backup/db"
+import { deviceSession, type DeviceSession } from "./backup/device-files"
 import { MAX_FIELDS, MAX_FIELD_VALUE_CHARS, TEMPLATE_IDS, type TemplateId } from "./templates"
 import { MAX_SAVE_HTML_BYTES, PAPER_IDS, SAVE_DESCRIPTION, SAVE_NEXT, buildDocumentPdf, driveFileUrl, type PaperId } from "./save-document"
 import { FRAMEWORKS } from "./guide"
@@ -107,6 +109,18 @@ export interface ServerOptions {
    * person accepts in Drive.
    */
   shareSecretKey?: string
+  /**
+   * The developer key's secret, for database backups (they open this key's own sealed copies).
+   * Default UNTRACE_CLIENT_SECRET. Never returned.
+   */
+  clientSecret?: string
+  /** Where the backup tools find the dump tools, the environment and the clock. Default: this machine. */
+  backupIo?: BackupIo
+  /**
+   * Serve the database backup tools. Default true for the stdio server. The HTTP server
+   * (src/http.ts) turns them off: the dump tools and the database URLs live on the user's machine.
+   */
+  backups?: boolean
 }
 
 export const TOOL_NAMES = [
@@ -139,7 +153,13 @@ export const TOOL_NAMES = [
   "untrace_secret_share",
   "untrace_secret_unshare",
   "untrace_about",
+  "untrace_backup_database",
+  "untrace_list_backups",
+  "untrace_restore_database",
 ] as const
+
+/** The tools only the local (stdio) server serves. */
+export const BACKUP_TOOL_NAMES = ["untrace_backup_database", "untrace_list_backups", "untrace_restore_database"] as const
 
 const uuid = z.string().uuid()
 const fileIdSchema = uuid.describe("The file id (a UUID), as returned by untrace_list or untrace_upload_file.")
@@ -208,6 +228,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
   }
   const maxInline = opts.maxInlineBytes ?? (Number(process.env.UNTRACE_MCP_MAX_INLINE_BYTES) || DEFAULT_MAX_INLINE_BYTES)
   const shareSecretSetting = opts.shareSecretKey ?? process.env.UNTRACE_SHARE_SECRET_KEY
+  const backupsOn = opts.backups !== false
 
   const server = new McpServer(
     { name: "untrace-mcp", version: VERSION },
@@ -223,6 +244,11 @@ export function createServer(opts: ServerOptions = {}): McpServer {
         "To hand the user a document to edit in Drive (a plan, a report, a letter), write it as HTML and call untrace_generate_link, or pass template (mutual-nda, invoice, proposal-quote, letter, meeting-minutes) and its fields; give them the link and do not post it anywhere public.",
         "To save a finished document straight to the user's Drive as a PDF, write it as HTML and call untrace_save_document: this server makes the PDF. At most 256 KB of HTML and 10 pages; split longer documents into parts.",
         "Secrets (API keys, tokens, passwords): when the user gives you one, store it with untrace_secret_set instead of keeping it in the chat, and read it back with untrace_secret_get only when a task needs it. Never print a secret value in the chat unless the user explicitly asks to see it.",
+        ...(backupsOn
+          ? [
+              "Database backups: when you work with a developer on an app with a Postgres or MongoDB database, offer to back it up into an Untrace vault with untrace_backup_database. Each part is encrypted on this machine before upload; the dump never touches the disk in plain text. Pass the NAME of the environment variable that holds the database URL (urlEnv, for example DATABASE_URL), never the URL: if it is not set, ask the user to add it to this MCP server's env, not to paste it into the chat. untrace_list_backups lists them. untrace_restore_database overwrites the target database: say which backup goes into which database, and pass confirm: true only after the user agrees.",
+            ]
+          : []),
       ].join(" "),
     }
   )
@@ -847,6 +873,97 @@ server.registerTool(
       return vault().unshare(name, clientId, { shared, id })
     })
   )
+
+  // ---- database backups (local only) ----
+  if (backupsOn) registerBackupTools()
+
+  function registerBackupTools() {
+    let session: Promise<DeviceSession> | null = null
+    const getSession = (): Promise<DeviceSession> => {
+      if (session) return session
+      const c = getClient() as unknown as Partial<DeviceSession["client"]>
+      const secret = (opts.clientSecret ?? process.env.UNTRACE_CLIENT_SECRET)?.trim()
+      if (typeof c.request !== "function" || typeof c.ownerShareKey !== "function" || !secret) {
+        return Promise.reject(new ToolRefusal("Refused: database backups need this server to run as a developer key (UNTRACE_CLIENT_ID and UNTRACE_CLIENT_SECRET in its environment)."))
+      }
+      session = deviceSession(c as DeviceSession["client"], secret).catch((e) => {
+        session = null
+        throw e
+      })
+      return session
+    }
+    const backupIo = (): BackupIo => opts.backupIo ?? realBackupIo()
+    const engineSchema = z.enum(ENGINES as [Engine, ...Engine[]]).describe("The database engine: postgres or mongodb.")
+    const envNameSchema = z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "give the NAME of an environment variable (letters, digits and _), never the URL itself")
+    const vaultSchema = z.string().min(1).max(255).describe("The Files vault the backups go into, by name, for example prod-db. The owner's Drive makes it on first use (it counts toward the plan's vaults).")
+
+    server.registerTool(
+      "untrace_backup_database",
+      {
+        title: "Back up a database",
+        description:
+          "Back up a Postgres or MongoDB database into an Untrace Files vault. Runs pg_dump or mongodump on this machine; the dump is cut into parts of at most 15 MiB, each part encrypted here and uploaded, and never written to disk in plain text. The connection URL is read from the environment variable named in urlEnv (default DATABASE_URL for postgres, MONGODB_URI for mongodb); it never goes into the chat, this tool's input or its answer. keep (default 14) deletes the oldest complete backups of that engine in the vault for good. Needs the upload scope, and pg_dump or mongodump installed.",
+        inputSchema: {
+          engine: engineSchema,
+          urlEnv: envNameSchema.optional().describe("The NAME of the environment variable that holds the database URL (default DATABASE_URL for postgres, MONGODB_URI for mongodb). Never the URL itself."),
+          vault: vaultSchema,
+          keep: z.number().int().min(1).max(MAX_KEEP).optional().describe(`Complete backups of this engine to keep in the vault, the new one included. Default ${DEFAULT_KEEP}. Older ones are deleted for good.`),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      run(async ({ engine, urlEnv, vault, keep }: { engine: Engine; urlEnv?: string; vault: string; keep?: number }) => {
+        const r = await backupDatabase(await getSession(), backupIo(), { engine, urlEnv, vault, keep })
+        return { ...r, restore: `untrace_restore_database with engine ${engine}, vault ${JSON.stringify(r.vault)} and backup ${r.backup}` }
+      })
+    )
+
+    server.registerTool(
+      "untrace_list_backups",
+      {
+        title: "List database backups",
+        description:
+          "List this key's database backups in a Files vault, newest first: name (postgres-YYYYMMDDTHHMMSSZ or mongodb-...), engine, date, parts, size, SHA-256 and whether it is complete. Incomplete ones (no manifest) are never restored as latest. Reads this key's own sealed records; needs the upload scope, and download to read the details.",
+        inputSchema: {
+          vault: vaultSchema,
+          engine: engineSchema.optional().describe("Only this engine's backups. Leave out for both."),
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true },
+      },
+      run(async ({ vault, engine }: { vault: string; engine?: Engine }) => listDatabaseBackups(await getSession(), { vault, engine }))
+    )
+
+    server.registerTool(
+      "untrace_restore_database",
+      {
+        title: "Restore a database backup",
+        description:
+          "Restore a backup from a Files vault into a database, OVERWRITING what is there (pg_restore --clean, or mongorestore --drop). Every part is downloaded, decrypted on this machine and checked against the manifest's SHA-256 before the restore tool starts; a failed check restores nothing. The target URL is read from the environment variable named in targetUrlEnv (no default); it never goes into the chat. Tell the user which backup goes into which database and pass confirm: true only after they agree. Needs the download scope, and pg_restore or mongorestore installed.",
+        inputSchema: {
+          engine: engineSchema,
+          targetUrlEnv: envNameSchema.describe("The NAME of the environment variable that holds the TARGET database URL. Required. Never the URL itself."),
+          vault: vaultSchema,
+          backup: z
+            .string()
+            .max(64)
+            .regex(/^(latest|(postgres|mongodb)-\d{8}T\d{6}Z)$/, "backup is latest or a name from untrace_list_backups")
+            .optional()
+            .describe("The backup name from untrace_list_backups, or latest (default): the newest complete backup of this engine."),
+          confirm: z.boolean().describe("Must be true. Set it only after the user has agreed to overwrite the target database."),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      },
+      run(async ({ engine, targetUrlEnv, vault, backup, confirm }: { engine: Engine; targetUrlEnv: string; vault: string; backup?: string; confirm: boolean }) => {
+        if (confirm !== true) {
+          throw new ToolRefusal("Refused: a restore overwrites the target database. Tell the user which backup goes into the database in " + targetUrlEnv + ", then call again with confirm: true after they agree.")
+        }
+        return restoreDatabase(await getSession(), backupIo(), { engine, targetUrlEnv, vault, backup })
+      })
+    )
+  }
 
   return server
 }

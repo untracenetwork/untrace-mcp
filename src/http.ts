@@ -330,7 +330,7 @@ export function createHttpApp(opts: HttpOptions) {
   }
 
   const handle = async (req: Request, res: Response) => {
-    const server = createServer({ client: clientFactory, root: opts.root ?? (process.env.UNTRACE_MCP_ROOT ? undefined : false), maxInlineBytes: opts.maxInlineBytes })
+    const server = createServer({ client: clientFactory, root: opts.root ?? (process.env.UNTRACE_MCP_ROOT ? undefined : false), maxInlineBytes: opts.maxInlineBytes, backups: false })
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on("close", () => {
       void transport.close()

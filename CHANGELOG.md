@@ -9,6 +9,15 @@
   claims only what it does. New tool `untrace_about` (package and hosted connector, no key)
   returns the line, the tools by task and that settings path. The same line is in README.md,
   llms.txt and SKILL.md.
+- Database backups (stdio only): `untrace_backup_database`, `untrace_list_backups` and
+  `untrace_restore_database` back up Postgres or MongoDB into a Files vault and restore them. The
+  connection URL is read from an environment variable the agent names (`urlEnv`,
+  `targetUrlEnv`), never passed in or returned. The dump is encrypted on this machine part by
+  part and never written to disk in plain text, then sent to Drive's device uploads with
+  `vault: true`. A restore checks every part's SHA-256 before the restore tool starts and needs
+  `confirm: true`. Passwords are masked in every error. Ported from untrace-cli `src/backup.ts`
+  (same record and manifest format). The remote HTTP server and the hosted connector do not
+  serve them.
 - Hosted connector: `worker/` is a Cloudflare Worker that serves `untrace_generate_link` (no
   `path` input) and `untrace_setup_guide` over stateless MCP Streamable HTTP at
   `https://mcp.untrace.network/mcp`, with `GET /health`. No sign-in, no key, no storage, no logs;
