@@ -19,6 +19,13 @@ export const INTRO_LOCAL =
 export const INTRO_HOSTED =
   "Untrace splits your data before it leaves your device. Through this connector I can create documents and artifacts for you: I give you a link that opens them in Untrace Drive, and you upload them from there. For secrets such as API keys, team vaults or database backups, connect me with the coding-agent package from Untrace > Settings > Agents & SDK."
 
+/**
+ * The hosted connector once signed in (worker/src/oauth). Honest about where encryption happens:
+ * on Untrace's server for the owner's key, not on the user's device (CONTRACT.md section 0).
+ */
+export const INTRO_HOSTED_SIGNED_IN =
+  "I can use the Untrace MCP to create documents and artifacts and save them to your Untrace Drive. That is on by default. Untrace encrypts each one for your key before it is stored, and I cannot open it again. For secrets such as API keys, team vaults or database backups, connect me with the coding-agent package from Untrace > Settings > Agents & SDK."
+
 /** The first sentence of the server instructions. */
 export const introInstruction = (line: string) => `When the user asks what Untrace or this MCP can do, start your answer with: "${line}" Then list the tools below that fit what they asked.`
 

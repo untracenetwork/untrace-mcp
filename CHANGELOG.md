@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Hosted sign-in for the hosted connector, off by default (`HOSTED_OAUTH`, `TOKEN_KEY`, `OAUTH_KV`).
+  The Worker becomes an OAuth authorization server for AI apps. It follows the MCP authorization
+  spec: discovery, dynamic client registration, client metadata documents, PKCE S256 and `iss` on
+  every redirect.
+  - The owner approves on Drive's `/connect` page with kind `mcp`. A signed-in connection gets
+    `untrace_save_document`, which saves a PDF to the "Agent documents" vault.
+  - The connection is write-only: the document is sealed to the owner's key, the connection's box
+    key is a throwaway, and it holds only the `upload` scope.
+  - Nothing that can decrypt user data is stored. Without the three settings the Worker is the
+    keyless server, unchanged. See worker/README.md.
+- PDF building without a file system (`src/doc-build.ts`), shared by the package and the Worker.
+
 - The agent introduces itself: when the user asks what Untrace or this MCP can do ("Read docs
   untrace.network/docs/mcp and list what it can do"), the server instructions tell it to start
   with one line (documents and artifacts on by default; secrets, team vaults and database backups

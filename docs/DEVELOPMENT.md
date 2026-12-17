@@ -41,7 +41,12 @@ automatically before build, typecheck and test. `src/generated/` is not committe
   manifest formats in step with the CLI. Tests: `test/backup.test.ts`, with fake dump tools; `test/backup-pg.test.ts` is an opt-in round
   trip with real pg_dump/pg_restore (set UNTRACE_TEST_PG_URL and UNTRACE_TEST_PG_RESTORE_URL).
 - `worker/`: the hosted connector, a Cloudflare Worker (worker/README.md). Not part of the npm
-  package; tests in `test/worker.test.ts`.
+  package; tests in `test/worker.test.ts`. `worker/src/oauth/` is the hosted sign-in (off unless
+  `HOSTED_OAUTH`, `TOKEN_KEY` and `OAUTH_KV` are set); tests in `test/worker-oauth.test.ts`, with a
+  fake Drive that checks the connect signatures against untrace-drive's contract vector.
+  `scripts/embed-guide.mjs` also writes `src/generated/fonts.ts` (the PDF fonts as base64) for it.
+- `src/doc-build.ts`: HTML to PDF with a font loader passed in (no file system); the package's
+  `src/save-document.ts` passes the bundled fonts from disk, the Worker the embedded ones.
 - `src/guide.ts`, `guide/sdk-readme.md`: `untrace_setup_guide`. `guide/sdk-readme.md` is the
   untrace-sdk README without its "How ... works" internals notes and with the secret shown as a
   placeholder. Refresh it when the SDK README changes.

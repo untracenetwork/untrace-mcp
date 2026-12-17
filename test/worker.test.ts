@@ -413,9 +413,27 @@ describe("privacy", () => {
     for (const s of spies) expect(s).not.toHaveBeenCalled()
   })
 
+  // The keyless files: no console, no storage, no outbound fetch. The hosted sign-in
+  // (worker/src/oauth, off unless HOSTED_OAUTH is set) calls Drive, but only through the injected
+  // deps.fetch, and never logs: test/worker-oauth.test.ts covers it.
+  const keylessFiles = () =>
+    readdirSync(`${root}worker/src`, { withFileTypes: true })
+      .filter((d) => d.isFile())
+      .map((d) => `worker/src/${d.name}`)
+  const oauthFiles = () => readdirSync(`${root}worker/src/oauth`).map((n) => `worker/src/oauth/${n}`)
+
   it("the Worker source has no console call, no storage and no outbound fetch", () => {
-    for (const f of readdirSync(`${root}worker/src`).map((n) => `worker/src/${n}`).concat(["src/keyless.ts", "src/generate-link.ts", "src/refusal.ts", "src/templates/index.ts", "src/guide.ts"])) {
+    for (const f of keylessFiles().concat(["src/keyless.ts", "src/generate-link.ts", "src/refusal.ts", "src/templates/index.ts", "src/guide.ts", "src/doc-build.ts", "src/doc-blocks.ts", "src/doc-pdf.ts", "src/intro.ts"])) {
       expect(read(f), f).not.toMatch(/console\.|caches\.|\bfetch\((?!request: Request)|\bprocess\.(env|cwd)|["']node:/)
+    }
+  })
+
+  it("the hosted sign-in: no console, no cache, no node: imports, and fetch only through deps (no global fetch call)", () => {
+    for (const f of oauthFiles()) {
+      const src = read(f)
+      expect(src, f).not.toMatch(/console\.|caches\.|\bprocess\.(env|cwd)|["']node:/)
+      // every outbound call is f(...) or deps.fetch(...) on an injected fetch; the one default is globalThis.fetch in DEFAULT_DEPS
+      expect(src.replace("globalThis.fetch(input, init)", ""), f).not.toMatch(/(?<![.\w])fetch\(/)
     }
   })
 
@@ -437,10 +455,19 @@ describe("privacy", () => {
   })
 
   it("the Worker pulls in no Drive SDK, no secret redaction, no filesystem and no stdio server", () => {
-    for (const f of [...readdirSync(`${root}worker/src`).map((n) => `worker/src/${n}`), "src/keyless.ts", "src/generate.ts", "src/templates/index.ts"]) {
+    for (const f of [...keylessFiles(), "src/keyless.ts", "src/generate.ts", "src/templates/index.ts", "src/doc-build.ts"]) {
       const imports = [...read(f).matchAll(/^import[^"]*"([^"]+)"/gm)].map((m) => m[1]!)
-      for (const i of imports) expect(i, `${f} imports ${i}`).not.toMatch(/@untracenetwork\/sdk|\/redact$|\/errors$|\/server$|\/paths$|\/http$|^node:|express/)
+      for (const i of imports) expect(i, `${f} imports ${i}`).not.toMatch(/@untracenetwork\/sdk|\/redact$|\/errors$|\/server$|\/paths$|\/http$|\/save-document$|^node:|express/)
     }
+  })
+
+  it("the hosted sign-in uses the SDK only for encryption and key checks, and no stdio server, file system or redaction", () => {
+    for (const f of oauthFiles()) {
+      const imports = [...read(f).matchAll(/^import[^"]*"([^"]+)"/gm)].map((m) => m[1]!)
+      for (const i of imports) expect(i, `${f} imports ${i}`).not.toMatch(/\/redact$|\/errors$|\/server$|\/paths$|\/http$|\/save-document$|\/backup\/|^node:|express/)
+    }
+    const sdkNames = oauthFiles().flatMap((f) => [...read(f).matchAll(/^import \{([^}]*)\} from "@untracenetwork\/sdk"/gm)].flatMap((m) => m[1]!.split(",").map((s) => s.trim()).filter(Boolean)))
+    expect([...new Set(sdkNames)].sort()).toEqual(["UntraceIntegrityError", "decryptUte1", "deriveOAuthClientSecret", "encryptUte1", "newFileKey", "sealToPublicKey", "verifyShareKey"])
   })
 
   it("worker/README.md: no em dashes, says why the Drive tools are not hosted", () => {
