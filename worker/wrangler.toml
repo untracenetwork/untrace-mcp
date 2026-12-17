@@ -1,5 +1,6 @@
 # The hosted Untrace MCP server. See README.md in this folder.
-# No account id, no zone, no storage bindings, no secrets.
+# No account id, no zone, no secrets. The one storage binding (OAUTH_KV) has no id: wrangler
+# creates the namespace on the first deploy and reuses it after that.
 # Deploy from the repo root: npx wrangler@4 deploy --config worker/wrangler.toml
 name = "untrace-mcp"
 main = "src/index.ts"
@@ -23,6 +24,25 @@ namespace_id = "2611"
   [ratelimits.simple]
   limit = 60
   period = 60
+
+# Per IP address: 10 client registrations (POST /register) a minute (src/oauth/auth.ts REGISTER_PER_MINUTE).
+[[ratelimits]]
+name = "REGISTER_LIMITER"
+namespace_id = "2612"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+# Hosted sign-in (README.md, "Hosted sign-in"). It runs only when all three are present:
+# HOSTED_OAUTH = "1" (below), the OAUTH_KV binding (below) and the TOKEN_KEY secret
+# (`npx wrangler@4 secret put TOKEN_KEY --config worker/wrangler.toml`). Until TOKEN_KEY is set the
+# Worker stays the keyless server. To turn the sign-in off, set HOSTED_OAUTH = "0" and deploy.
+[vars]
+HOSTED_OAUTH = "1"
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
 
 [observability]
 enabled = false

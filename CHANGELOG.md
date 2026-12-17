@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Hosted sign-in turned on in `worker/wrangler.toml`: `HOSTED_OAUTH = "1"`, the `OAUTH_KV` binding
+  (no id; wrangler creates it) and a `REGISTER_LIMITER` of 10 registrations a minute per IP. It runs
+  once the deployer sets the `TOKEN_KEY` secret. With it on, every `/mcp` call needs a sign-in.
 - Hosted sign-in for the hosted connector, off by default (`HOSTED_OAUTH`, `TOKEN_KEY`, `OAUTH_KV`).
   The Worker becomes an OAuth authorization server for AI apps. It follows the MCP authorization
   spec: discovery, dynamic client registration, client metadata documents, PKCE S256 and `iss` on
