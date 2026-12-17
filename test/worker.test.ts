@@ -99,7 +99,7 @@ describe("health", () => {
     expect(res.headers.get("content-type")).toMatch(/^application\/json/)
     expect(res.headers.get("cache-control")).toBe("no-store")
     expect(await res.json()).toEqual({ ok: true, name: "untrace-mcp", version: pkg.version, tools: [...HOSTED_TOOL_NAMES] })
-    expect([...HOSTED_TOOL_NAMES]).toEqual(["untrace_generate_link", "untrace_setup_guide"])
+    expect([...HOSTED_TOOL_NAMES]).toEqual(["untrace_generate_link", "untrace_setup_guide", "untrace_about"])
   })
 
   it("HEAD /health is 200 with no body", async () => {
@@ -146,7 +146,7 @@ describe("MCP protocol (Streamable HTTP, stateless, JSON)", () => {
     expect(((await res.json()) as any).result).toEqual({})
   })
 
-  it("tools/list shows exactly the two keyless tools, with the stdio tool's schema minus path", async () => {
+  it("tools/list shows exactly the keyless tools, with the stdio tool's schema minus path", async () => {
     const { HOSTED_TOOL_NAMES } = await worker()
     const res = await post(rpc("tools/list"), { headers: PV })
     const { tools } = ((await res.json()) as any).result

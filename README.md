@@ -10,6 +10,17 @@ developer key can reach, and helps the agent add the Untrace Drive SDK to a deve
 - For agents: https://untrace.network/llms.txt (and [llms.txt](llms.txt) and [SKILL.md](SKILL.md) in this package)
 - Full Untrace apps (web, desktop, mobile): https://drive.untrace.network. They are closed source; this server is an open client of the hosted API.
 
+## What it can do
+
+Ask your agent: `Read docs untrace.network/docs/mcp and list what it can do`. It answers with
+this line, then the tools that fit (`untrace_about` returns the full list):
+
+> Untrace splits your data before it leaves your device. I can use the Untrace MCP to create documents and artifacts and upload them for you. That is on by default. You can turn on more access in Untrace > Settings > Agents & SDK, so I can read or write secrets such as API keys, join a team vault, or back up a database.
+
+On the hosted connector (no key, below) the line is:
+
+> Untrace splits your data before it leaves your device. Through this connector I can create documents and artifacts for you: I give you a link that opens them in Untrace Drive, and you upload them from there. For secrets such as API keys, team vaults or database backups, connect me with the coding-agent package from Untrace > Settings > Agents & SDK.
+
 ## Route the user first
 
 Ask:
@@ -296,6 +307,10 @@ npx @modelcontextprotocol/inspector   # connect to http://localhost:8787/mcp wit
 | `untrace_secret_list` | This key's own secrets, by name, with version and date; `includeShared: true` adds the shared ones, marked `shared`. Never the values | any role |
 | `untrace_secret_share` | Give another developer key of the same owner a secret, as `viewer`, `editor` or `admin` | scope `manage-sharing`, admin on the secret |
 | `untrace_secret_unshare` | Take a secret away from a key. Requires `confirm: true` | scope `manage-sharing`, admin on the secret |
+| `untrace_backup_database` | Back up Postgres or MongoDB into a Files vault (`vault`). The URL is read from the environment variable named in `urlEnv` (default `DATABASE_URL` / `MONGODB_URI`), never passed in. Encrypted here part by part. `keep` (default 14) deletes older ones for good. Local (stdio) only. See [Database backups](#database-backups) | scope `upload`, `pg_dump` or `mongodump` |
+| `untrace_list_backups` | This key's backups in a vault, newest first, complete or not | scope `upload` (and `download` for the details) |
+| `untrace_restore_database` | Restore a backup (`latest` or a name) into the database whose URL is in the variable named in `targetUrlEnv`, overwriting it. Every part is checked first. Requires `confirm: true`. Local (stdio) only | scope `download`, `pg_restore` or `mongorestore` |
+| `untrace_about` | What Untrace and this server can do: the introduction line, the tools by task and where access is turned on (Untrace > Settings > Agents & SDK). No key needed | nothing |
 
 Local paths are relative to `UNTRACE_MCP_ROOT`. Paths that leave it (`..`, absolute paths
 elsewhere, symlinks that point outside) are refused, and downloads never write through a symlink.
@@ -375,6 +390,54 @@ Errors come back as MCP tool errors that start with a short code and say what to
 Uploads count against the **owner's** plan. `untrace_upload_file` returns
 `metering: { billedTo: "owner", meteredBytes, usageBytes, quotaBytes }` (`quotaBytes` `-1` means unlimited).
 
+## Database backups
+
+When the agent works on an app with a Postgres or MongoDB database, it can back the database up
+into an Untrace Files vault. Ask it: "Back up the database into the prod-db vault."
+
+The database URL never goes through the chat. Put it in this server's environment, next to the
+key, and the agent passes only the variable's name:
+
+```json
+{
+  "mcpServers": {
+    "untrace": {
+      "command": "npx",
+      "args": ["-y", "@untracenetwork/mcp"],
+      "env": {
+        "UNTRACE_CLIENT_ID": "utc_...",
+        "UNTRACE_CLIENT_SECRET": "...",
+        "DATABASE_URL": "postgres://app:...@db.example.com:5432/shop"
+      }
+    }
+  }
+}
+```
+
+- `untrace_backup_database {engine: "postgres", urlEnv: "DATABASE_URL", vault: "prod-db"}` runs
+  `pg_dump --format=custom` (or `mongodump --archive --gzip`) on this machine. The dump is cut into
+  parts of at most 15 MiB, each part is encrypted here under its own key and uploaded with
+  `vault: true` to `/api/v1/device-files`, and the manifest goes last. Nothing is written to disk
+  in plain text. The vault name and file names travel only inside the entry sealed to the owner's
+  sharing key, and the owner's Drive files the backup into that vault.
+- No password is ever on a tool's command line: Postgres gets it in `PGPASSWORD`, MongoDB in a
+  temporary 0600 `--config` file that is deleted when the tool exits. Every error masks the URL
+  and the password.
+- `keep` (default 14) deletes the oldest complete backups of the same engine for good after a
+  new one succeeds. A backup with no manifest (an interrupted run) is shown as incomplete and is
+  never restored as `latest`.
+- `untrace_restore_database` downloads every part, decrypts it here and checks each SHA-256 and
+  the total against the manifest before `pg_restore --clean --if-exists` or `mongorestore --drop`
+  starts. A failed check restores nothing. The target is the variable named in `targetUrlEnv`
+  (no default), and the agent must pass `confirm: true` after you agree.
+- You need `pg_dump`/`pg_restore` or `mongodump`/`mongorestore` on the `PATH`, and a key with the
+  `upload` and `download` scopes.
+
+These are the same backups as the Untrace CLI's `untrace backup` (same record and manifest
+format), so either one lists and restores backups the other made with the same key. They are
+not served by the remote HTTP server or the hosted connector: the dump tools and the database
+run on your machine.
+
 ## Generate a document in Drive
 
 Ask your agent for a document (a business plan, a report, a letter) and edit it in Drive before it
@@ -450,8 +513,8 @@ Full SDK docs for agents: https://untrace.network/llms.txt
 
 ## Hosted connector (no key)
 
-`https://mcp.untrace.network/mcp` serves the two tools that need no key, `untrace_generate_link`
-and `untrace_setup_guide`, to anyone, with no sign-in. Add it to Claude as a custom connector
+`https://mcp.untrace.network/mcp` serves the tools that need no key, `untrace_generate_link`,
+`untrace_setup_guide` and `untrace_about`, to anyone, with no sign-in. Add it to Claude as a custom connector
 (Settings > Connectors > Add custom connector) and leave Advanced settings empty. It has no `path`
 input and stores nothing. The tools that reach your Drive are not hosted: a shared server would
 have to hold your developer key, so run this package with your own key for those. Deploy steps,

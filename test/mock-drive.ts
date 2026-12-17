@@ -7,6 +7,10 @@
  * top folder down (the nearest entry wins, a block included), key paths, UTE1 upload into a
  * folder (required, 403 folder_access_required otherwise) and download, file move, share offers
  * by username, and accept. Every request is recorded so tests can check what left the client.
+ *
+ * Device uploads (`/api/v1/device-files`, for database backups) were copied from untrace-cli
+ * test/mock-drive.ts at main 86599fe: a multipart byte upload (meta + UTE1), the key's own list
+ * with its `selfSealed` copies, `.../content` by read secret and a permanent DELETE by delete secret.
  */
 import { ed25519, x25519 } from "@noble/curves/ed25519"
 import {
@@ -48,6 +52,7 @@ export const BASE = "https://drive.test"
 export const CLIENT_ID = "utc_1111111111111111111111"
 export const RAW_SECRET = new Uint8Array(32).map((_, i) => i + 1)
 export const SECRET = exportClientSecret(RAW_SECRET)
+const DEVICE_TOKEN_RE = /^[A-Za-z0-9_-]{43,64}$/
 export const SECRET_BODY = SECRET.slice(CLIENT_SECRET_PREFIX.length)
 /** Another developer key of the same account (for attach tests). */
 export const OTHER_CLIENT = "utc_9Ab3cDe4FgH5jKm6NpQ7rS"
@@ -112,6 +117,19 @@ export interface StoredFile {
   entries?: Entry[]
 }
 
+/** A device upload as Drive keeps it: ciphertext, hashes of the secrets, the key's own sealed copy. */
+export interface StoredDeviceFile {
+  fileToken: string
+  body: Uint8Array
+  readSecret: string
+  deleteSecret: string
+  selfSealed: string
+  vault: boolean
+  createdAt: string
+  /** The owner's index entry, opened with the owner's sharing secret (what the owner's Drive files). */
+  entry: Record<string, unknown>
+}
+
 interface Share {
   shareId: string
   resourceType: "folder" | "file"
@@ -141,6 +159,10 @@ export interface MockOptions {
   failures?: { match: string; status: number; body?: Record<string, unknown>; headers?: Record<string, string>; times: number }[]
   /** No sharing key published (409 on upload, 404 on share-key). */
   noShareKey?: boolean
+  /** Byte budget for device uploads (402 free_pool_full when an upload would pass it). */
+  poolBytes?: number
+  /** Page size of GET /api/v1/device-files (default 500, Drive's max). */
+  devicePage?: number
   /** Sign the sharing key with the wrong wallet. */
   badShareKeySignature?: boolean
   /** Token lifetime in seconds. */
@@ -171,6 +193,7 @@ export function createMockDrive(opts: MockOptions = {}) {
   const folders = new Map<string, StoredFolder>()
   const shares = new Map<string, Share>()
   const tokens = new Set<string>()
+  const deviceFiles = new Map<string, StoredDeviceFile>()
   const expiredOnce = new Set<string>()
   let tokenCount = 0
   let oauthHash: string | null = null
@@ -582,6 +605,93 @@ export function createMockDrive(opts: MockOptions = {}) {
       })
     }
 
+    // -- device uploads (user key) ----------------------------------------------------------------
+    if (path === "/api/v1/device-files/upload" && method === "POST") {
+      const s = needScope("upload")
+      if (s) return s
+      let form: FormData
+      try {
+        form = await new Request(url, { method, headers, body: new Blob([body as Uint8Array<ArrayBuffer>]) }).formData()
+      } catch {
+        return err(400, "invalid_request", "send multipart/form-data with a meta part and a file part")
+      }
+      const metaText = form.get("meta")
+      const file = form.get("file")
+      if (typeof metaText !== "string") return err(400, "invalid_request", "invalid meta part")
+      if (!file || typeof file === "string") return err(400, "invalid_request", "missing file part")
+      const meta = readBody(utf8(metaText))
+      if (!meta) return err(400, "invalid_request", "meta must be a JSON object")
+      const tok = (v: unknown) => typeof v === "string" && DEVICE_TOKEN_RE.test(v)
+      if (!tok(meta.fileToken)) return err(400, "bad_file", "invalid file token")
+      if (!tok(meta.deleteSecret) || !tok(meta.readSecret)) return err(400, "bad_secret", "invalid secret")
+      if (typeof meta.selfSealed !== "string" || typeof meta.sealed !== "string") return err(400, "invalid_request", "sealed boxes missing")
+      if (meta.vault !== undefined && typeof meta.vault !== "boolean") return err(400, "bad_vault", "vault must be true or false")
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (bytes.length > 16 * 1024 * 1024) return err(413, "payload_too_large")
+      const h = parseUte1Header(bytes)
+      if (!h || h.sealedBytes !== bytes.length) return err(400, "invalid_request", "the file part is not a well-formed UTE1 stream")
+      if (deviceFiles.has(meta.fileToken as string)) return err(409, "file_exists", "file token already in use")
+      if (opts.noShareKey) return err(409, "conflict", "no sharing key")
+      // The owner's Drive opens the entry with its sharing secret; a bad one would be refused there.
+      let entry: Record<string, unknown> | null = null
+      try {
+        entry = readBody(openSealed(meta.sealed as string, owner.boxSecret))
+      } catch {
+        entry = null
+      }
+      // Format v2 carries no storage layout (Drive picks it): only these fields.
+      const v2 = new Set(["v", "file_id", "name", "mime", "size", "created_at", "file_key", "file_token", "delete_secret", "read_secret", "folder_id", "vault"])
+      if (!entry || entry.v !== 2 || entry.file_token !== meta.fileToken || entry.read_secret !== meta.readSecret || entry.delete_secret !== meta.deleteSecret || entry.size !== bytes.length || Object.keys(entry).some((f) => !v2.has(f))) {
+        return err(400, "invalid_request", "the sealed entry does not match this upload")
+      }
+      const used = [...deviceFiles.values()].reduce((n, f) => n + f.body.length, 0)
+      if (opts.poolBytes !== undefined && used + bytes.length > opts.poolBytes) {
+        return err(402, "payment_required", "The free plan storage is full. Activate a plan to store more.", { code: "free_pool_full" })
+      }
+      deviceFiles.set(meta.fileToken as string, {
+        fileToken: meta.fileToken as string,
+        body: bytes,
+        readSecret: meta.readSecret as string,
+        deleteSecret: meta.deleteSecret as string,
+        selfSealed: meta.selfSealed,
+        vault: meta.vault === true,
+        createdAt: now(),
+        entry,
+      })
+      return json({ fileToken: meta.fileToken, size: bytes.length, inbox: "written" }, 201)
+    }
+    if (path === "/api/v1/device-files" && method === "GET") {
+      const s = needScope("upload")
+      if (s) return s
+      const limit = Math.min(Number(url.searchParams.get("limit") ?? 100), opts.devicePage ?? 500)
+      const cursor = url.searchParams.get("cursor")
+      const all = [...deviceFiles.values()].sort((a, b) => (a.fileToken < b.fileToken ? -1 : 1))
+      const after = cursor ? all.filter((f) => f.fileToken > cursor) : all
+      const page = after.slice(0, limit)
+      return json({
+        files: page.map((f) => ({ fileToken: f.fileToken, size: f.body.length, state: "complete", createdAt: f.createdAt, selfSealed: f.selfSealed, inInbox: false, filed: true })),
+        nextCursor: after.length > limit ? page[page.length - 1]!.fileToken : null,
+      })
+    }
+    const dm = /^\/api\/v1\/device-files\/([^/]+)(\/content)?$/.exec(path)
+    if (dm) {
+      const f = deviceFiles.get(decodeURIComponent(dm[1]!))
+      const b = readBody(body)
+      if (dm[2] && method === "POST") {
+        const s = needScope("download")
+        if (s) return s
+        if (!f || !b || b.readSecret !== f.readSecret) return err(404, "not_found", "no such upload for this key")
+        return new Response(f.body as ConstructorParameters<typeof Response>[0], { status: 200, headers: { "content-type": "application/octet-stream" } })
+      }
+      if (!dm[2] && method === "DELETE") {
+        const s = needScope("upload")
+        if (s) return s
+        if (!f || !b || b.deleteSecret !== f.deleteSecret) return err(404, "not_found", "no such upload for this key")
+        deviceFiles.delete(f.fileToken)
+        return json({ done: true })
+      }
+    }
+
     const m = /^\/api\/v1\/files\/([^/]+)(\/content|\/keys(?:\/([^/]+))?)?$/.exec(path)
     if (m) {
       const f = files.get(decodeURIComponent(m[1]!))
@@ -636,6 +746,8 @@ export function createMockDrive(opts: MockOptions = {}) {
     files,
     folders,
     shares,
+    /** Device uploads by file token. */
+    deviceFiles,
     ownerWallet: owner.wallet,
     /** Open the owner's sealed copy, as the owner's Drive app would. */
     openOwnerKey: (f: StoredFile) => openSealed(f.ownerKey, owner.boxSecret),

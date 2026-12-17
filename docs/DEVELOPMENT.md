@@ -30,9 +30,16 @@ automatically before build, typecheck and test. `src/generated/` is not committe
 - `src/redact.ts`: secret redaction applied to every result, error and log line.
 - `src/generate.ts`: `untrace_generate_link`, the Drive editor link (docs/GENERATE.md). Local
   only: it never calls the Drive client.
-- `src/keyless.ts`: the schemas and handlers of the two tools that need no key
-  (`untrace_generate_link`, `untrace_setup_guide`), shared by `src/server.ts` and the Worker. No
-  Node built-ins: the package passes in the local file reader.
+- `src/keyless.ts`: the schemas and handlers of the tools that need no key
+  (`untrace_generate_link`, `untrace_setup_guide`, `untrace_about`), shared by `src/server.ts` and
+  the Worker. No Node built-ins: the package passes in the local file reader.
+- `src/intro.ts`: the introduction line (local and hosted versions) and `untrace_about`'s text.
+  `test/intro.test.ts` pins every copy, including README.md, llms.txt and SKILL.md.
+- `src/backup/`: database backups (`untrace_backup_database`, `untrace_list_backups`,
+  `untrace_restore_database`), stdio only. Ported from untrace-cli `src/backup.ts` and
+  `src/device-files.ts` (the commit is named at the top of each file); keep the record and
+  manifest formats in step with the CLI. Tests: `test/backup.test.ts`, with fake dump tools; `test/backup-pg.test.ts` is an opt-in round
+  trip with real pg_dump/pg_restore (set UNTRACE_TEST_PG_URL and UNTRACE_TEST_PG_RESTORE_URL).
 - `worker/`: the hosted connector, a Cloudflare Worker (worker/README.md). Not part of the npm
   package; tests in `test/worker.test.ts`.
 - `src/guide.ts`, `guide/sdk-readme.md`: `untrace_setup_guide`. `guide/sdk-readme.md` is the

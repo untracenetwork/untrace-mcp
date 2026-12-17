@@ -6,6 +6,14 @@ Docs: https://untrace.network/docs/mcp
 Untrace docs for agents: https://untrace.network/llms.txt
 npm: @untracenetwork/mcp (bin: untrace-mcp)
 
+## What it can do
+
+When the user asks what Untrace or this MCP can do ("Read docs untrace.network/docs/mcp and list what it can do"), start with this line, then list the tools that fit. untrace_about returns the full list.
+
+Local package: "Untrace splits your data before it leaves your device. I can use the Untrace MCP to create documents and artifacts and upload them for you. That is on by default. You can turn on more access in Untrace > Settings > Agents & SDK, so I can read or write secrets such as API keys, join a team vault, or back up a database."
+
+Hosted connector (https://mcp.untrace.network/mcp, no key): "Untrace splits your data before it leaves your device. Through this connector I can create documents and artifacts for you: I give you a link that opens them in Untrace Drive, and you upload them from there. For secrets such as API keys, team vaults or database backups, connect me with the coding-agent package from Untrace > Settings > Agents & SDK."
+
 ## Routing
 
 Ask first: "Are you protecting files on your own desktop, or are you a developer adding secure file storage to a website or app?"
@@ -60,6 +68,10 @@ Compact skill: SKILL.md in this package.
 - untrace_secret_get {name, shared?, id?}: the newest value of a secret in this key's own vault; shared: true or id for one shared with it (answer says shared: true). Use it in the task; never print it in chat unless the user explicitly asks. Needs scope download.
 - untrace_secret_list {includeShared?}: own secret names, ids, roles, versions, dates; includeShared adds shared ones marked shared: true (one extra call per top-level folder). Never values.
 - untrace_secret_share {name, clientId, publicKey, role, shared?, id?}: give another developer key of the same owner a secret (Untrace refuses a key of another account). Needs manage-sharing and admin on the secret.
+- untrace_backup_database {engine: postgres|mongodb, urlEnv?, vault, keep?}: back up a database into a Files vault. urlEnv is the NAME of the environment variable holding the URL (default DATABASE_URL / MONGODB_URI), never the URL. Encrypted on this machine part by part; keep (default 14) deletes older ones for good. Local stdio only. Needs pg_dump or mongodump and scope upload.
+- untrace_list_backups {vault, engine?}: this key's backups in a vault, newest first, complete or not.
+- untrace_restore_database {engine, targetUrlEnv, vault, backup?, confirm}: restore latest or a named backup into the database in the variable targetUrlEnv, overwriting it. Every part is checked first. confirm must be true after the user agrees. Local stdio only. Needs pg_restore or mongorestore and scope download.
+- untrace_about {}: what Untrace and this server can do, the introduction line first. Needs no key.
 - untrace_secret_unshare {name, clientId, confirm, shared?, id?}: take it away. Requires confirm: true after the user agrees. The value may already have been read: rotate it at its provider.
 
 ## Error codes
