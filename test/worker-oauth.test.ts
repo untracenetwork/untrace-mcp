@@ -242,10 +242,30 @@ describe("the hosted sign-in switch", () => {
     }
   })
 
-  it("wrangler.toml stays keyless: the sign-in is switched on at deploy time only", async () => {
+  it("wrangler.toml turns the sign-in on: HOSTED_OAUTH = \"1\", OAUTH_KV with no id, REGISTER_LIMITER at the code's limit, TOKEN_KEY never in the file", async () => {
     const { readFileSync } = await import("node:fs")
+    const { REGISTER_PER_MINUTE } = await import("../worker/src/oauth/auth")
     const toml = readFileSync(new URL("../worker/wrangler.toml", import.meta.url), "utf8")
-    expect(toml).not.toMatch(/^\s*HOSTED_OAUTH|^\s*\[\[kv_namespaces\]\]/m)
+    const live = toml.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n")
+    expect(live).toMatch(/^\[vars\]\s*\nHOSTED_OAUTH = "1"\s*\n/m)
+    // The only var: anything else (an origin, a key) is set per environment, not here.
+    const vars = live.split(/^\[vars\]$/m)[1]!.split(/^\[/m)[0]!.split("\n").filter((l) => l.trim())
+    expect(vars).toEqual(['HOSTED_OAUTH = "1"'])
+    expect(live).toMatch(/^\[\[kv_namespaces\]\]\s*\nbinding = "OAUTH_KV"\s*(\n|$)/m)
+    expect(live).not.toMatch(/^\s*(id|preview_id)\s*=/m)
+    expect(live).not.toMatch(/TOKEN_KEY/)
+    expect(live).toMatch(new RegExp(`\\[\\[ratelimits\\]\\]\\s*\\nname = "REGISTER_LIMITER"\\s*\\nnamespace_id = "\\d+"\\s*\\n\\s*\\[ratelimits\\.simple\\]\\s*\\n\\s*limit = ${REGISTER_PER_MINUTE}\\s*\\n\\s*period = 60`))
+    expect(REGISTER_PER_MINUTE).toBe(10)
+    const ids = [...live.matchAll(/^namespace_id = "(\d+)"$/gm)].map((m) => m[1])
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it("the switch alone is not enough: HOSTED_OAUTH = \"1\" without TOKEN_KEY, or without OAUTH_KV, is the keyless server", async () => {
+    const { oauthConfig } = await import("../worker/src/oauth/auth")
+    const kv = { get: async () => null, put: async () => {}, delete: async () => {} } as unknown as KV
+    expect(oauthConfig({ HOSTED_OAUTH: "1", OAUTH_KV: kv })).toBeNull()
+    expect(oauthConfig({ HOSTED_OAUTH: "1", TOKEN_KEY: "A".repeat(43) })).toBeNull()
+    expect(oauthConfig({ HOSTED_OAUTH: "0", OAUTH_KV: kv, TOKEN_KEY: "A".repeat(43) })).toBeNull()
   })
 })
 

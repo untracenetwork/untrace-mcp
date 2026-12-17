@@ -437,14 +437,16 @@ describe("privacy", () => {
     }
   })
 
-  it("wrangler.toml: no account id, no zone, no storage bindings, no vars, the rate limit matches the code", async () => {
+  it("wrangler.toml: no account id, no zone, no storage but the sign-in's KV, the rate limit matches the code", async () => {
     const { RATE_LIMIT_PER_MINUTE } = await worker()
     const toml = read("worker/wrangler.toml")
     const live = toml
       .split("\n")
       .filter((l) => !l.trim().startsWith("#"))
       .join("\n")
-    expect(live).not.toMatch(/account_id|zone_id|zone_name|kv_namespaces|r2_buckets|d1_databases|durable_objects|queues|analytics_engine|hyperdrive|services|\[vars\]|\[\[secrets|^routes|^route\b/m)
+    expect(live).not.toMatch(/account_id|zone_id|zone_name|r2_buckets|d1_databases|durable_objects|queues|analytics_engine|hyperdrive|services|\[\[secrets|^routes|^route\b/m)
+    // One KV binding, the hosted sign-in's (test/worker-oauth.test.ts pins it and the one var).
+    expect([...live.matchAll(/^\[\[kv_namespaces\]\]$/gm)].length).toBe(1)
     expect(live).toMatch(/^workers_dev = false$/m)
     expect(live).toMatch(/\[\[ratelimits\]\]\s*\nname = "RATE_LIMITER"/)
     expect(live).toMatch(new RegExp(`limit = ${RATE_LIMIT_PER_MINUTE}\\s*\\n\\s*period = 60`))

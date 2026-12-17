@@ -34,7 +34,7 @@ export const PENDING_TTL = 15 * 60
 export const CODE_TTL = 60
 export const ACCESS_TTL = 3600
 export const REFRESH_TTL = 30 * 24 * 3600
-const REGISTER_PER_MINUTE = 10
+export const REGISTER_PER_MINUTE = 10
 
 export interface OAuthEnv {
   HOSTED_OAUTH?: string

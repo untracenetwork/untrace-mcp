@@ -21,7 +21,7 @@ not served here: a shared server would have to hold each person's developer key,
 person's files must stay with a key that person holds. Run the npm package
 (`npx -y @untracenetwork/mcp`) with your own key for those.
 
-## Hosted sign-in (off by default)
+## Hosted sign-in
 
 With the sign-in on, Claude, ChatGPT, Cursor and VS Code can connect this server to a person's Drive.
 The person approves on Untrace Drive. The connection can save documents to Drive. It cannot read
@@ -61,16 +61,25 @@ anything. The full design, including what Drive does, is in the contract
 - **Where the encryption happens.** For documents saved this way, encryption runs on Untrace's
   Worker, not on the person's device. The signed-in introduction says so.
 
-To turn it on, the deployer:
+`worker/wrangler.toml` turns it on: it sets `HOSTED_OAUTH = "1"`, binds the KV namespace `OAUTH_KV`
+(no id in the file: wrangler creates the namespace on the first deploy and reuses it after that) and
+binds `REGISTER_LIMITER` (10 registrations a minute per IP address). The deployer adds one secret,
+once, before or right after that deploy:
 
-1. creates a KV namespace and binds it as `OAUTH_KV`;
-2. sets the secret `TOKEN_KEY` (32 random bytes, base64url: `openssl rand 32 | basenc --base64url | tr -d =`);
-3. sets the var `HOSTED_OAUTH = "1"`. Optionally, it also sets `PUBLIC_ORIGIN` (staging) and `DRIVE_ORIGIN`.
+```bash
+openssl rand 32 | basenc --base64url | tr -d = | npx wrangler@4 secret put TOKEN_KEY --config worker/wrangler.toml
+```
 
-Without all three, the OAuth routes answer 404 and `/mcp` is the keyless server above. The
-`wrangler.toml` in this repo keeps the sign-in off. Drive must also serve kind `mcp` first; see the
-contract. Turning the sign-in on makes the Worker bundle larger, because the PDF fonts are
-included: about 1.7 MB gzipped, against 0.25 MB without them.
+Until `TOKEN_KEY` is set, the OAuth routes answer 404 and `/mcp` is the keyless server above.
+Optionally, set `PUBLIC_ORIGIN` (staging) and `DRIVE_ORIGIN` on the Worker.
+
+- **Turn it off:** set `HOSTED_OAUTH = "0"` in `worker/wrangler.toml` and deploy. A value changed only
+  in the dashboard goes back to the file's value on the next deploy.
+- **Rotating `TOKEN_KEY`** ends every connection: each app has to sign in again, and each old
+  connection's key stays in the owner's Drive list until the owner revokes it.
+- With the sign-in on, every `/mcp` call needs a token, including `untrace_generate_link`. Drive
+  must serve kind `mcp` first; see the contract.
+- The PDF fonts make the Worker bundle larger: about 1.7 MB gzipped, against 0.25 MB without them.
 
 ## Limits
 
@@ -145,7 +154,16 @@ Run these from the repo root.
      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
    ```
 
-   The answer lists `untrace_generate_link` and `untrace_setup_guide`.
+   Without `TOKEN_KEY` (sign-in off), the answer lists `untrace_generate_link` and `untrace_setup_guide`.
+   With the sign-in on, it answers `401` with a `WWW-Authenticate` header naming
+   `/.well-known/oauth-protected-resource/mcp`, and these answer `200` with issuer
+   `https://mcp.untrace.network`:
+
+   ```bash
+   curl -s https://mcp.untrace.network/.well-known/oauth-protected-resource
+   curl -s https://mcp.untrace.network/.well-known/oauth-authorization-server
+   ```
+
    `curl -si https://mcp.untrace.network/mcp` answers `405`.
 
 ## Add it to Claude
