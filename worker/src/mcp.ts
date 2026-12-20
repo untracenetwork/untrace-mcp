@@ -190,7 +190,9 @@ export async function handle(request: Request, env: Env, deps: Deps = DEFAULT_DE
   const oauth = await handleOAuth(request, env, deps)
   if (oauth) return oauth
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
-  if (pathname === MCP_PATH || pathname === `${MCP_PATH}/`) {
+  // The root is the same endpoint: owners often paste the bare host as the connector URL, and the
+  // app then signs in for `https://mcp.untrace.network/` and posts to `/`.
+  if (pathname === "/" || pathname === MCP_PATH || pathname === `${MCP_PATH}/`) {
     if (request.method === "POST") return handleMcpPost(request, env, deps)
     // No event stream and no session: the spec lets a server decline GET with 405.
     return rpcError(-32000, "Method not allowed. This server is stateless: use POST.", 405, { Allow: "POST, OPTIONS" })

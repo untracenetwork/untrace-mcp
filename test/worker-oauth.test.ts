@@ -401,6 +401,41 @@ describe("/authorize", () => {
     }
   })
 
+  it("takes the server's URL in any canonical spelling as the resource (Claude sends the root with a trailing slash)", async () => {
+    const t = setup()
+    const id = await register(t)
+    const { challenge } = await pkce()
+    for (const resource of [`${ORIGIN}/mcp`, `${ORIGIN}/mcp/`, ORIGIN, `${ORIGIN}/`, "https://MCP.untrace.network:443/mcp", "HTTPS://mcp.untrace.network/"]) {
+      const r = await t.call(authorizeUrl(id, challenge, { resource }))
+      expect(r.status, resource).toBe(302)
+      expect(new URL(r.headers.get("location")!).origin, resource).toBe(DRIVE)
+    }
+    for (const resource of ["https://other.example/mcp", `${ORIGIN}/mcp/extra`, `${ORIGIN}/x`, `${ORIGIN}/mcp?x=1`, `${ORIGIN}/mcp#f`, "http://mcp.untrace.network/mcp", "https://mcp.untrace.network:8443/mcp", "https://u@mcp.untrace.network/mcp", "mcp.untrace.network/mcp", ""]) {
+      const r = await t.call(authorizeUrl(id, challenge, { resource }))
+      const u = new URL(r.headers.get("location")!)
+      expect(u.origin + u.pathname, resource).toBe(CLAUDE)
+      expect(u.searchParams.get("error"), resource).toBe("invalid_target")
+    }
+  })
+
+  it("a sign-in started with the root as resource ends in a token for /mcp that /mcp accepts", async () => {
+    const t = setup()
+    const id = await register(t)
+    const { verifier, challenge } = await pkce()
+    const start = await t.call(authorizeUrl(id, challenge, { resource: `${ORIGIN}/` }))
+    expect(start.status).toBe(302)
+    const cookie = cookieFrom(start)!
+    const approved = t.drive.approve(start.headers.get("location")!)
+    const cb = await t.call(new URL(approved.cb).pathname + new URL(approved.cb).search, { cookie: `__Host-untrace_connect=${cookie}` })
+    const code = new URL(cb.headers.get("location")!).searchParams.get("code")!
+    expect(code).toBeTruthy()
+    const tok = await t.call("/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: id, redirect_uri: CLAUDE, resource: ORIGIN }).toString() })
+    expect(tok.status).toBe(200)
+    const { access_token } = (await tok.json()) as { access_token: string }
+    const r = await mcp(t, access_token, rpc("tools/list"))
+    expect(r.status).toBe(200)
+  })
+
   it("sends the owner to Drive's /connect with kind mcp, the Worker callback and a signed request; binds the browser", async () => {
     const t = setup()
     const id = await register(t)
