@@ -385,11 +385,19 @@ describe("HTTP edges", () => {
 
   it("an unknown path is 404 JSON", async () => {
     const { handle } = await worker()
-    for (const path of ["/", "/x", "/mcp/extra", "/healthz"]) {
+    for (const path of ["/x", "/mcp/extra", "/healthz"]) {
       const res = await handle(new Request(`${ORIGIN}${path}`), { RATE_LIMITER: limiter() })
       expect(res.status, path).toBe(404)
       expect(await res.json()).toEqual({ error: "not_found" })
     }
+  })
+
+  it("the root is the same endpoint as /mcp (owners paste the bare host as the connector URL)", async () => {
+    const { handle } = await worker()
+    const get = await handle(new Request(`${ORIGIN}/`), { RATE_LIMITER: limiter() })
+    expect(get.status).toBe(405)
+    const res = await handle(new Request(`${ORIGIN}/`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...PV }, body: JSON.stringify(rpc("ping")) }), { RATE_LIMITER: limiter() })
+    expect(res.status).toBe(200)
   })
 })
 

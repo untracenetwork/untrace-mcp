@@ -74,6 +74,27 @@ export function oauthConfig(env: OAuthEnv): OAuthConfig | null {
   return { kv: env.OAUTH_KV, key, origin, resource: `${origin}/mcp`, drive, callback: `${origin}/oauth/callback` }
 }
 
+/**
+ * Is `value` (an RFC 8707 `resource` from the app) this server? Apps send the URL the owner typed in
+ * canonical form, so `https://mcp.untrace.network`, `https://mcp.untrace.network/` and
+ * `https://MCP.untrace.network:443/mcp/` all name it. Compared as URLs (scheme and host lowercase,
+ * default port dropped, no query or fragment), not byte for byte: Claude's connector sends the root
+ * with a trailing slash when the owner pastes the bare host, and a strict compare bounced it straight
+ * back to the app (blank sign-in sheet, "connect_incomplete"). Only this origin's root and /mcp match.
+ */
+export function resourceMatches(cfg: Pick<OAuthConfig, "origin" | "resource">, value: string): boolean {
+  let u: URL
+  try {
+    u = new URL(value)
+  } catch {
+    return false
+  }
+  if (u.search || u.hash || u.username || u.password) return false
+  if (u.origin !== new URL(cfg.origin).origin) return false
+  const path = u.pathname.replace(/\/$/, "")
+  return path === "" || path === new URL(cfg.resource).pathname
+}
+
 // -- responses ----------------------------------------------------------------------------------
 
 const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" }
@@ -156,8 +177,10 @@ async function authorize(cfg: OAuthConfig, request: Request, deps: Deps): Promis
   if (q.get("response_type") !== "code") return fail("unsupported_response_type", "response_type must be code")
   const challenge = q.get("code_challenge") ?? ""
   if (q.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return fail("invalid_request", "PKCE with S256 is required")
-  const resource = q.get("resource")
-  if (resource != null && resource !== cfg.resource) return fail("invalid_target", `resource must be ${cfg.resource}`)
+  const asked = q.get("resource")
+  if (asked != null && !resourceMatches(cfg, asked)) return fail("invalid_target", `resource must be ${cfg.resource}`)
+  // Stored canonical: the token's audience is always cfg.resource, whatever spelling the app sent.
+  const resource = asked == null ? null : cfg.resource
   const scope = q.get("scope")
   if (scope != null && scope.split(" ").some((s) => s && s !== SCOPE)) return fail("invalid_scope", `the only scope is ${SCOPE}`)
 
@@ -315,7 +338,7 @@ async function token(cfg: OAuthConfig, request: Request, deps: Deps): Promise<Re
     await cfg.kv.delete(codeKey) // single use
     if (p.client_id !== rec.clientId) return oauthError("invalid_grant", "The code was issued to another client.")
     if (p.redirect_uri !== rec.redirectUri) return oauthError("invalid_grant", "redirect_uri does not match the one used to sign in.")
-    if (p.resource != null && p.resource !== cfg.resource) return oauthError("invalid_target", `resource must be ${cfg.resource}`)
+    if (p.resource != null && !resourceMatches(cfg, p.resource)) return oauthError("invalid_target", `resource must be ${cfg.resource}`)
     if (!p.code_verifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(p.code_verifier) || !sameString(await sha256B64u(p.code_verifier), rec.challenge)) return oauthError("invalid_grant", "The PKCE code_verifier does not match.")
     const out = await issueTokens(cfg, deps, rec.linkId, rec.clientId, randomToken())
     return out ? json(out) : oauthError("invalid_grant", "This connection was removed. Sign in again.")
